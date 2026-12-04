@@ -24,6 +24,10 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
     private static boolean pendingClick = false;
     private static int cooldown = 0;
 
+    // auto sell
+    private static boolean pendingSell = false;
+    private static int sellCooldown = 0;
+
     private static boolean barValid = false;
     private static int fishIdx = 0;
     private static int centerX2 = 0;
@@ -54,10 +58,15 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        // jalur lama: pesan lewat chat sistem
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!enabled) return;
             String text = message.getString().toUpperCase();
+
+            if (text.contains("INVENTORI PENUH") || text.contains("IKAN JATUH")) {
+                pendingSell = true;
+                return;
+            }
+
             if (text.contains("IKAN MENYAMBAR") || text.contains("KLIK KANAN")) {
                 pendingClick = true;
                 return;
@@ -71,6 +80,7 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             while (TOGGLE_KEY.consumeClick()) {
                 enabled = !enabled;
                 pendingClick = false;
+                pendingSell = false;
                 barValid = false;
                 debugCount = 0;
                 fieldWarned = false;
@@ -84,8 +94,18 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             }
 
             if (cooldown > 0) cooldown--;
+            if (sellCooldown > 0) sellCooldown--;
 
-            // jalur baru: baca action bar yang sedang tampil
+            // auto /fish sellall saat inventory penuh
+            if (pendingSell) {
+                pendingSell = false;
+                if (enabled && sellCooldown == 0
+                        && client.player != null && client.player.connection != null) {
+                    sellCooldown = 100; // jeda 5 detik
+                    client.player.connection.sendCommand("fish sellall");
+                }
+            }
+
             if (enabled) {
                 Component overlay = getOverlay(client);
                 if (overlay != null) {
@@ -101,7 +121,6 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 }
             }
 
-            // klik kanan saat ikan menyambar
             if (enabled && pendingClick && cooldown == 0
                     && client.player != null && client.gameMode != null) {
                 pendingClick = false;
@@ -110,7 +129,6 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 client.player.swing(InteractionHand.MAIN_HAND);
             }
 
-            // minigame: zona hijau mengejar kotak ikan
             boolean active = enabled && barValid && (tick - lastBarTick) <= 10;
             if (active) {
                 int f2 = fishIdx * 2;
