@@ -41,6 +41,13 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
     private static boolean fieldWarned = false;
     private static Component lastBite = null;
 
+    // baca riwayat chat
+    private static Field chatListField = null;
+    private static Object chatObj = null;
+    private static boolean chatLookupDone = false;
+    private static boolean chatWarned = false;
+    private static Object lastChatHead = null;
+
     private static final KeyMapping.Category CATEGORY =
             KeyMapping.Category.register(
                     Identifier.fromNamespaceAndPath(MOD_ID, "control")
@@ -62,11 +69,10 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             if (!enabled) return;
             String text = message.getString().toUpperCase();
 
-            if (text.contains("INVENTORI PENUH") || text.contains("IKAN JATUH")) {
+            if (text.contains("INVENTORI PENUH")) {
                 pendingSell = true;
                 return;
             }
-
             if (text.contains("IKAN MENYAMBAR") || text.contains("KLIK KANAN")) {
                 pendingClick = true;
                 return;
@@ -84,6 +90,8 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 barValid = false;
                 debugCount = 0;
                 fieldWarned = false;
+                chatWarned = false;
+                lastChatHead = null;
                 releaseShift(client);
                 if (client.player != null) {
                     String state = enabled ? "ON" : "OFF";
@@ -96,6 +104,8 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             if (cooldown > 0) cooldown--;
             if (sellCooldown > 0) sellCooldown--;
 
+            if (enabled) pollChat(client);
+
             // auto /fish sellall saat inventory penuh
             if (pendingSell) {
                 pendingSell = false;
@@ -103,6 +113,9 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                         && client.player != null && client.player.connection != null) {
                     sellCooldown = 100; // jeda 5 detik
                     client.player.connection.sendCommand("fish sellall");
+                    client.player.sendSystemMessage(
+                            Component.literal("[EverTale Fishing Assistant] kirim /fish sellall")
+                    );
                 }
             }
 
@@ -141,6 +154,84 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 releaseShift(client);
             }
         });
+    }
+
+    // membaca pesan chat baru langsung dari riwayat chat di layar
+    private static void pollChat(Minecraft client) {
+        try {
+            if (client.gui == null) return;
+            if (!chatLookupDone) {
+                chatLookupDone = true;
+                for (Field f : client.gui.getClass().getDeclaredFields()) {
+                    if (f.getType().getSimpleName().equals("ChatComponent")) {
+                        f.setAccessible(true);
+                        chatObj = f.get(client.gui);
+                    }
+                }
+                if (chatObj != null) {
+                    for (Field f : chatObj.getClass().getDeclaredFields()) {
+                        if (f.getType() == List.class && f.getName().equals("allMessages")) {
+                            f.setAccessible(true);
+                            chatListField = f;
+                        }
+                    }
+                }
+            }
+            if (chatListField == null) {
+                if (!chatWarned && client.player != null) {
+                    chatWarned = true;
+                    StringBuilder sb = new StringBuilder("[DEBUG] list chat tidak ketemu: ");
+                    if (chatObj != null) {
+                        for (Field f : chatObj.getClass().getDeclaredFields()) {
+                            if (f.getType() == List.class) sb.append(f.getName()).append(' ');
+                        }
+                    } else {
+                        sb.append("(ChatComponent tidak ketemu)");
+                    }
+                    client.player.sendSystemMessage(Component.literal(sb.toString()));
+                }
+                return;
+            }
+            List<?> list = (List<?>) chatListField.get(chatObj);
+            if (list == null || list.isEmpty()) return;
+            Object head = list.get(0);
+            if (lastChatHead == null) {
+                lastChatHead = head; // pesan lama diabaikan
+                return;
+            }
+            if (head == lastChatHead) return;
+            for (int i = 0; i < Math.min(list.size(), 20); i++) {
+                Object m = list.get(i);
+                if (m == lastChatHead) break;
+                Component c = messageContent(m);
+                if (c != null && c.getString().toUpperCase().contains("INVENTORI PENUH")) {
+                    pendingSell = true;
+                }
+            }
+            lastChatHead = head;
+        } catch (Throwable t) {
+            // abaikan
+        }
+    }
+
+    private static Component messageContent(Object m) {
+        try {
+            try {
+                Object o = m.getClass().getMethod("content").invoke(m);
+                if (o instanceof Component) return (Component) o;
+            } catch (NoSuchMethodException e) {
+                // lanjut ke cara kedua
+            }
+            for (Field f : m.getClass().getDeclaredFields()) {
+                if (f.getType() == Component.class) {
+                    f.setAccessible(true);
+                    return (Component) f.get(m);
+                }
+            }
+        } catch (Throwable t) {
+            // abaikan
+        }
+        return null;
     }
 
     private static Component getOverlay(Minecraft client) {
