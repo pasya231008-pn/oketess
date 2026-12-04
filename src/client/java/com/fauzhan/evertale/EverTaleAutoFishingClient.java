@@ -13,6 +13,7 @@ import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -23,7 +24,6 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
     private static boolean pendingClick = false;
     private static int cooldown = 0;
 
-    // state minigame
     private static boolean barValid = false;
     private static int fishIdx = 0;
     private static int centerX2 = 0;
@@ -31,6 +31,11 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
     private static int lastBarTick = -100;
     private static boolean modHoldingShift = false;
     private static int debugCount = 0;
+
+    private static Field overlayField = null;
+    private static boolean overlayLookupDone = false;
+    private static boolean fieldWarned = false;
+    private static Component lastBite = null;
 
     private static final KeyMapping.Category CATEGORY =
             KeyMapping.Category.register(
@@ -49,18 +54,15 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        // jalur lama: pesan lewat chat sistem
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!enabled) return;
-
             String text = message.getString().toUpperCase();
-            if (text.contains("IKAN MENYAMBAR") || text.contains("KLIK KANAN SEKARANG")) {
+            if (text.contains("IKAN MENYAMBAR") || text.contains("KLIK KANAN")) {
                 pendingClick = true;
                 return;
             }
-
-            if (overlay) {
-                parseBar(message);
-            }
+            if (overlay) parseBar(message);
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -71,6 +73,7 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 pendingClick = false;
                 barValid = false;
                 debugCount = 0;
+                fieldWarned = false;
                 releaseShift(client);
                 if (client.player != null) {
                     String state = enabled ? "ON" : "OFF";
@@ -82,6 +85,22 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
 
             if (cooldown > 0) cooldown--;
 
+            // jalur baru: baca action bar yang sedang tampil
+            if (enabled) {
+                Component overlay = getOverlay(client);
+                if (overlay != null) {
+                    String t = overlay.getString().toUpperCase();
+                    if (t.contains("IKAN MENYAMBAR") || t.contains("KLIK KANAN")) {
+                        if (overlay != lastBite) {
+                            lastBite = overlay;
+                            pendingClick = true;
+                        }
+                    } else {
+                        parseBar(overlay);
+                    }
+                }
+            }
+
             // klik kanan saat ikan menyambar
             if (enabled && pendingClick && cooldown == 0
                     && client.player != null && client.gameMode != null) {
@@ -91,19 +110,48 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
                 client.player.swing(InteractionHand.MAIN_HAND);
             }
 
-            // minigame: kejar kotak ikan dengan zona hijau
+            // minigame: zona hijau mengejar kotak ikan
             boolean active = enabled && barValid && (tick - lastBarTick) <= 10;
             if (active) {
                 int f2 = fishIdx * 2;
                 if (f2 > centerX2) {
-                    setShift(client, true);   // zona geser ke kanan
+                    setShift(client, true);
                 } else if (f2 < centerX2) {
-                    setShift(client, false);  // zona geser ke kiri
+                    setShift(client, false);
                 }
             } else {
                 releaseShift(client);
             }
         });
+    }
+
+    private static Component getOverlay(Minecraft client) {
+        try {
+            if (client.gui == null) return null;
+            if (!overlayLookupDone) {
+                overlayLookupDone = true;
+                for (Field f : client.gui.getClass().getDeclaredFields()) {
+                    if (f.getName().equals("overlayMessageString")) {
+                        f.setAccessible(true);
+                        overlayField = f;
+                    }
+                }
+            }
+            if (overlayField == null) {
+                if (!fieldWarned && client.player != null) {
+                    fieldWarned = true;
+                    StringBuilder sb = new StringBuilder("[DEBUG] field overlay tidak ketemu: ");
+                    for (Field f : client.gui.getClass().getDeclaredFields()) {
+                        if (f.getType() == Component.class) sb.append(f.getName()).append(' ');
+                    }
+                    client.player.sendSystemMessage(Component.literal(sb.toString()));
+                }
+                return null;
+            }
+            return (Component) overlayField.get(client.gui);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static void setShift(Minecraft client, boolean down) {
@@ -135,7 +183,7 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
         }, Style.EMPTY);
 
         int fish = -1;
-        boolean fishWhite = false;
+        boolean fishInside = false;
         int minG = Integer.MAX_VALUE;
         int maxG = -1;
 
@@ -144,22 +192,24 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             int r = (c >> 16) & 0xFF;
             int g = (c >> 8) & 0xFF;
             int b = c & 0xFF;
+            int mx = Math.max(r, Math.max(g, b));
+            int mn = Math.min(r, Math.min(g, b));
             boolean green = g >= 0x80 && g > r + 0x30 && g > b + 0x30;
-            boolean white = r >= 0xE0 && g >= 0xE0 && b >= 0xE0;
-            boolean red = r >= 0xC0 && g < 0x90 && b < 0x90;
+            boolean light = mx >= 0xA0 && (mx - mn) < 0x20;
+            boolean red = r >= 0x90 && g < 0x70 && b < 0x70;
             if (green) {
                 minG = Math.min(minG, i);
                 maxG = Math.max(maxG, i);
-            } else if (white || red) {
+            } else if (light || red) {
                 fish = i;
-                fishWhite = white;
+                fishInside = light;
             }
         }
 
         if (colors.size() >= 10 && fish >= 0 && maxG >= 0) {
             int lo = minG;
             int hi = maxG;
-            if (fishWhite) {
+            if (fishInside) {
                 lo = Math.min(lo, fish);
                 hi = Math.max(hi, fish);
             }
@@ -168,7 +218,6 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
             barValid = true;
             lastBarTick = tick;
         } else if (message.getString().contains("%") && debugCount < 3) {
-            // bar tidak terbaca: tampilkan data mentah untuk diagnosa
             debugCount++;
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null) {
@@ -185,4 +234,4 @@ public final class EverTaleAutoFishingClient implements ClientModInitializer {
     public static boolean isEnabled() {
         return enabled;
     }
-                }
+}
