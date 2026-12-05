@@ -492,4 +492,47 @@ jobs:
                   }
 
                   if (colors.size() >= 10 && fish >= 0 && maxG >= 0) {
-                      int lo = minG;
+                      int lo = minG;                      int hi = maxG;
+                      if (fishInside) {
+                          lo = Math.min(lo, fish);
+                          hi = Math.max(hi, fish);
+                      }
+                      fishIdx = fish;
+                      centerX2 = lo + hi;
+                      barValid = true;
+                      lastBarTick = tick;
+                  } else if (message.getString().contains("%") && debugCount < 3) {
+                      debugCount++;
+                      Minecraft mc = Minecraft.getInstance();
+                      if (mc.player != null) {
+                          StringBuilder sb = new StringBuilder("[DEBUG] ");
+                          for (int i = 0; i < Math.min(colors.size(), 40); i++) {
+                              sb.append(codes.get(i)).append(':')
+                                .append(Integer.toHexString(colors.get(i))).append(' ');
+                          }
+                          mc.player.sendSystemMessage(Component.literal(sb.toString()));
+                      }
+                  }
+              }
+
+              public static boolean isEnabled() {
+                  return enabled;
+              }
+              }
+          AFEOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build
+        run: gradle build
+
+      - name: Upload JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: EverTale-Fishing-Assistant-1.21.10
+          path: build/libs/*.jar
