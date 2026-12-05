@@ -520,7 +520,11 @@ jobs:
               }
               }
           AFEOF
-
+      - name: Perbaiki pesan chat
+        run: |
+          F=src/client/java/com/fauzhan/evertale/EverTaleAutoFishingClient.java
+          sed -i 's/\(client\|mc\)\.player\.sendSystemMessage(/say(\1.player, /' "$F"
+          sed -i 's/^\( *\)public static boolean isEnabled() {/\1private static void say(net.minecraft.world.entity.player.Player p, Component c) { p.displayClientMessage(c, false); }\n\n\1public static boolean isEnabled() {/' "$F"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
