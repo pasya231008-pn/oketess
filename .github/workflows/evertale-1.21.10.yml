@@ -1,0 +1,495 @@
+name: EverTale 1.21.10
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tulis file proyek 1.21.10
+        run: |
+          rm -rf src
+          cat > settings.gradle <<'AFEOF'
+
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+                  mavenCentral()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = 'EverTaleAutoFishing'
+          AFEOF
+          cat > gradle.properties <<'AFEOF'
+
+          org.gradle.jvmargs=-Xmx2G
+          org.gradle.parallel=true
+
+          minecraft_version=1.21.10
+          loader_version=0.18.4
+          loom_version=1.14-SNAPSHOT
+          fabric_api_version=0.138.4+1.21.10
+
+          mod_version=0.1.1
+          maven_group=com.fauzhan.evertale
+          archives_base_name=evertale-autofishing
+          AFEOF
+          cat > build.gradle <<'AFEOF'
+          plugins {
+              id 'fabric-loom' version "${loom_version}"
+          }
+
+          version = project.mod_version
+          group = project.maven_group
+
+          base {
+              archivesName = project.archives_base_name
+          }
+
+          repositories {
+              maven { url = 'https://maven.fabricmc.net/' }
+              mavenCentral()
+          }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings loom.officialMojangMappings()
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+          }
+
+          loom {
+              splitEnvironmentSourceSets()
+              mods {
+                  "evertale_autofishing" {
+                      sourceSet sourceSets.main
+                      sourceSet sourceSets.client
+                  }
+              }
+          }
+
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(21)
+              }
+              withSourcesJar()
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.release = 21
+              options.encoding = 'UTF-8'
+          }
+
+          processResources {
+              inputs.property 'version', project.version
+              filesMatching('fabric.mod.json') {
+                  expand 'version': project.version
+              }
+          }
+          AFEOF
+          mkdir -p src/main/resources
+          cat > src/main/resources/fabric.mod.json <<'AFEOF'
+          {
+            "schemaVersion": 1,
+            "id": "evertale_autofishing",
+            "version": "${version}",
+            "name": "EverTale Fishing Assistant",
+            "description": "Client-side fishing minigame helper prototype.",
+            "environment": "client",
+            "entrypoints": {
+              "client": [
+                "com.fauzhan.evertale.EverTaleAutoFishingClient"
+              ]
+            },
+            "mixins": [
+              {
+                "config": "evertale_autofishing.client.mixins.json",
+                "environment": "client"
+              }
+            ],
+            "depends": {
+              "fabricloader": ">=0.18.0",
+              "minecraft": "1.21.10",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          AFEOF
+          mkdir -p src/client/resources
+          cat > src/client/resources/evertale_autofishing.client.mixins.json <<'AFEOF'
+          {
+            "required": true,
+            "minVersion": "0.8",
+            "package": "com.fauzhan.evertale.mixin",
+            "compatibilityLevel": "JAVA_21",
+            "client": [
+              "GuiAccessor",
+              "ChatComponentAccessor"
+            ],
+            "injectors": {
+              "defaultRequire": 1
+            }
+          }
+          AFEOF
+          mkdir -p src/client/resources/assets/evertale_autofishing/lang
+          cat > src/client/resources/assets/evertale_autofishing/lang/en_us.json <<'AFEOF'
+          {
+            "key.category.evertale_autofishing.control": "EverTale Fishing Assistant",
+            "key.evertale_autofishing.toggle": "Toggle Fishing Assistant"
+          }
+          AFEOF
+          mkdir -p src/client/java/com/fauzhan/evertale/mixin
+          cat > src/client/java/com/fauzhan/evertale/mixin/GuiAccessor.java <<'AFEOF'
+          package com.fauzhan.evertale.mixin;
+
+          import net.minecraft.client.gui.Gui;
+          import net.minecraft.network.chat.Component;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.gen.Accessor;
+
+          /** Membaca teks action bar (overlay) yang sedang tampil. */
+          @Mixin(Gui.class)
+          public interface GuiAccessor {
+              @Accessor("overlayMessageString")
+              Component evertale$getOverlayMessageString();
+          }
+          AFEOF
+          mkdir -p src/client/java/com/fauzhan/evertale/mixin
+          cat > src/client/java/com/fauzhan/evertale/mixin/ChatComponentAccessor.java <<'AFEOF'
+          package com.fauzhan.evertale.mixin;
+
+          import net.minecraft.client.GuiMessage;
+          import net.minecraft.client.gui.components.ChatComponent;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.gen.Accessor;
+
+          import java.util.List;
+
+          /** Membaca daftar pesan chat (terbaru di index 0). */
+          @Mixin(ChatComponent.class)
+          public interface ChatComponentAccessor {
+              @Accessor("allMessages")
+              List<GuiMessage> evertale$getAllMessages();
+          }
+          AFEOF
+          mkdir -p src/client/java/com/fauzhan/evertale
+          cat > src/client/java/com/fauzhan/evertale/EverTaleAutoFishingClient.java <<'AFEOF'
+          package com.fauzhan.evertale;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+          import net.minecraft.client.GuiMessage;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.Style;
+          import net.minecraft.network.chat.TextColor;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.world.InteractionHand;
+
+          import com.fauzhan.evertale.mixin.ChatComponentAccessor;
+          import com.fauzhan.evertale.mixin.GuiAccessor;
+
+          import java.text.Normalizer;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Optional;
+
+          public final class EverTaleAutoFishingClient implements ClientModInitializer {
+              public static final String MOD_ID = "evertale_autofishing";
+              private static boolean enabled = false;
+              private static boolean pendingClick = false;
+              private static int cooldown = 0;
+
+              private static boolean pendingSell = false;
+              private static int sellCooldown = 0;
+
+              private static boolean barValid = false;
+              private static int fishIdx = 0;
+              private static int centerX2 = 0;
+              private static int tick = 0;
+              private static int lastBarTick = -100;
+              private static boolean modHoldingShift = false;
+              private static int debugCount = 0;
+
+              private static Component lastBite = null;
+
+              private static Object lastChatHead = null;
+              private static int chatDebug = 0;
+
+              private static final KeyMapping.Category CATEGORY =
+                      KeyMapping.Category.register(
+                              ResourceLocation.fromNamespaceAndPath(MOD_ID, "control")
+                      );
+
+              private static final KeyMapping TOGGLE_KEY =
+                      KeyBindingHelper.registerKeyBinding(
+                              new KeyMapping(
+                                      "key.evertale_autofishing.toggle",
+                                      InputConstants.Type.KEYSYM,
+                                      InputConstants.KEY_F8,
+                                      CATEGORY
+                              )
+                      );
+
+              // ubah huruf small caps / fullwidth / dll menjadi huruf biasa (kapital)
+              private static String norm(String s) {
+                  String n = Normalizer.normalize(s, Normalizer.Form.NFKD);
+                  StringBuilder sb = new StringBuilder(n.length());
+                  for (int i = 0; i < n.length(); i++) {
+                      char c = n.charAt(i);
+                      char m = smallCap(c);
+                      sb.append(m != 0 ? m : c);
+                  }
+                  return sb.toString().toUpperCase();
+              }
+
+              private static char smallCap(char c) {
+                  switch (c) {
+                      case '\u1D00': return 'A';
+                      case '\u0299': return 'B';
+                      case '\u1D04': return 'C';
+                      case '\u1D05': return 'D';
+                      case '\u1D07': return 'E';
+                      case '\uA730': return 'F';
+                      case '\u0262': return 'G';
+                      case '\u029C': return 'H';
+                      case '\u026A': return 'I';
+                      case '\u1D0A': return 'J';
+                      case '\u1D0B': return 'K';
+                      case '\u029F': return 'L';
+                      case '\u1D0D': return 'M';
+                      case '\u0274': return 'N';
+                      case '\u1D0F': return 'O';
+                      case '\u1D18': return 'P';
+                      case '\u01EB': return 'Q';
+                      case '\u0280': return 'R';
+                      case '\uA731': return 'S';
+                      case '\u1D1B': return 'T';
+                      case '\u1D1C': return 'U';
+                      case '\u1D20': return 'V';
+                      case '\u1D21': return 'W';
+                      case '\u028F': return 'Y';
+                      case '\u1D22': return 'Z';
+                      default: return 0;
+                  }
+              }
+
+              private static boolean isFullMsg(String n) {
+                  return n.contains("INVENTORI PENUH")
+                          || (n.contains("PENUH") && n.contains("JATUH"));
+              }
+
+              private static boolean isBiteMsg(String n) {
+                  return n.contains("IKAN MENYAMBAR") || n.contains("KLIK KANAN");
+              }
+
+              @Override
+              public void onInitializeClient() {
+                  ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+                      if (!enabled) return;
+                      String n = norm(message.getString());
+
+                      if (isFullMsg(n)) {
+                          pendingSell = true;
+                          return;
+                      }
+                      if (isBiteMsg(n)) {
+                          pendingClick = true;
+                          return;
+                      }
+                      if (overlay) parseBar(message);
+                  });
+
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      tick++;
+
+                      while (TOGGLE_KEY.consumeClick()) {
+                          enabled = !enabled;
+                          pendingClick = false;
+                          pendingSell = false;
+                          barValid = false;
+                          debugCount = 0;
+                          chatDebug = 0;
+                          lastChatHead = null;
+                          releaseShift(client);
+                          if (client.player != null) {
+                              String state = enabled ? "ON" : "OFF";
+                              client.player.sendSystemMessage(
+                                      Component.literal("[EverTale Fishing Assistant v4] " + state)
+                              );
+                          }
+                      }
+
+                      if (cooldown > 0) cooldown--;
+                      if (sellCooldown > 0) sellCooldown--;
+
+                      if (enabled) pollChat(client);
+
+                      if (pendingSell) {
+                          pendingSell = false;
+                          if (enabled && sellCooldown == 0
+                                  && client.player != null && client.player.connection != null) {
+                              sellCooldown = 100;
+                              client.player.connection.sendCommand("fish sellall");
+                              client.player.sendSystemMessage(
+                                      Component.literal("[EverTale Fishing Assistant] kirim /fish sellall")
+                              );
+                          }
+                      }
+
+                      if (enabled) {
+                          Component overlay = getOverlay(client);
+                          if (overlay != null) {
+                              String n = norm(overlay.getString());
+                              if (isBiteMsg(n)) {
+                                  if (overlay != lastBite) {
+                                      lastBite = overlay;
+                                      pendingClick = true;
+                                  }
+                              } else {
+                                  parseBar(overlay);
+                              }
+                          }
+                      }
+
+                      if (enabled && pendingClick && cooldown == 0
+                              && client.player != null && client.gameMode != null) {
+                          pendingClick = false;
+                          cooldown = 40;
+                          client.gameMode.useItem(client.player, InteractionHand.MAIN_HAND);
+                          client.player.swing(InteractionHand.MAIN_HAND);
+                      }
+
+                      boolean active = enabled && barValid && (tick - lastBarTick) <= 10;
+                      if (active) {
+                          int f2 = fishIdx * 2;
+                          if (f2 > centerX2) {
+                              setShift(client, true);
+                          } else if (f2 < centerX2) {
+                              setShift(client, false);
+                          }
+                      } else {
+                          releaseShift(client);
+                      }
+                  });
+              }
+
+              private static void pollChat(Minecraft client) {
+                  try {
+                      if (client.gui == null) return;
+                      List<GuiMessage> list =
+                              ((ChatComponentAccessor) (Object) client.gui.getChat()).evertale$getAllMessages();
+                      if (list == null || list.isEmpty()) return;
+                      Object head = list.get(0);
+                      if (lastChatHead == null) {
+                          lastChatHead = head;
+                          return;
+                      }
+                      if (head == lastChatHead) return;
+                      for (int i = 0; i < Math.min(list.size(), 20); i++) {
+                          GuiMessage m = list.get(i);
+                          if (m == lastChatHead) break;
+                          Component c = m.content();
+                          if (c == null) continue;
+                          String raw = c.getString();
+                          if (isFullMsg(norm(raw))) {
+                              pendingSell = true;
+                          } else if (chatDebug < 2 && hasSeparator(raw) && client.player != null) {
+                              chatDebug++;
+                              StringBuilder sb = new StringBuilder("[DEBUG] chat: ");
+                              int[] cps = raw.codePoints().limit(40).toArray();
+                              for (int cp : cps) sb.append(Integer.toHexString(cp)).append(' ');
+                              client.player.sendSystemMessage(Component.literal(sb.toString()));
+                          }
+                      }
+                      lastChatHead = head;
+                  } catch (Throwable t) {
+                      // abaikan
+                  }
+              }
+
+              private static boolean hasSeparator(String s) {
+                  return s.indexOf('|') >= 0 || s.indexOf('\u2502') >= 0 || s.indexOf('\u2503') >= 0;
+              }
+
+              private static Component getOverlay(Minecraft client) {
+                  try {
+                      if (client.gui == null) return null;
+                      return ((GuiAccessor) (Object) client.gui).evertale$getOverlayMessageString();
+                  } catch (Throwable t) {
+                      return null;
+                  }
+              }
+
+              private static void setShift(Minecraft client, boolean down) {
+                  client.options.keyShift.setDown(down);
+                  modHoldingShift = down;
+              }
+
+              private static void releaseShift(Minecraft client) {
+                  if (modHoldingShift) {
+                      client.options.keyShift.setDown(false);
+                      modHoldingShift = false;
+                  }
+              }
+
+              private static void parseBar(Component message) {
+                  List<Integer> colors = new ArrayList<>();
+                  List<Integer> codes = new ArrayList<>();
+
+                  message.visit((style, str) -> {
+                      TextColor tc = style.getColor();
+                      int rgb = tc == null ? 0xFFFFFF : tc.getValue();
+                      str.codePoints().forEach(cp -> {
+                          if (Character.isWhitespace(cp) || Character.isLetterOrDigit(cp)
+                                  || cp == '%' || cp == '[' || cp == ']') return;
+                          colors.add(rgb);
+                          codes.add(cp);
+                      });
+                      return Optional.empty();
+                  }, Style.EMPTY);
+
+                  int fish = -1;
+                  boolean fishInside = false;
+                  int minG = Integer.MAX_VALUE;
+                  int maxG = -1;
+
+                  for (int i = 0; i < colors.size(); i++) {
+                      int c = colors.get(i);
+                      int r = (c >> 16) & 0xFF;
+                      int g = (c >> 8) & 0xFF;
+                      int b = c & 0xFF;
+                      int mx = Math.max(r, Math.max(g, b));
+                      int mn = Math.min(r, Math.min(g, b));
+                      boolean green = g >= 0x80 && g > r + 0x30 && g > b + 0x30;
+                      boolean light = mx >= 0xA0 && (mx - mn) < 0x20;
+                      boolean red = r >= 0x90 && g < 0x70 && b < 0x70;
+                      if (green) {
+                          minG = Math.min(minG, i);
+                          maxG = Math.max(maxG, i);
+                      } else if (light || red) {
+                          fish = i;
+                          fishInside = light;
+                      }
+                  }
+
+                  if (colors.size() >= 10 && fish >= 0 && maxG >= 0) {
+                      int lo = minG;
